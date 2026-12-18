@@ -89,9 +89,21 @@ export const DATA_CREDITS = [
       "· each photo keeps its author's free licence, credited beside it",
   },
   {
-    key: 'aisstream',
+    key: 'openwaters',
     html:
       'Live vessels (AIS): ' +
+      '<a href="https://openwaters.io/api/ais/" target="_blank" rel="noopener">Open Waters AIS</a>',
+  },
+  {
+    key: 'digitraffic',
+    html:
+      'Live vessels fallback (Finnish/Baltic AIS): ' +
+      '<a href="https://www.digitraffic.fi/en/marine-traffic/" target="_blank" rel="noopener">Fintraffic Digitraffic</a> (CC BY 4.0)',
+  },
+  {
+    key: 'aisstream',
+    html:
+      'Live vessels legacy fallback (AIS): ' +
       '<a href="https://aisstream.io" target="_blank" rel="noopener">AISStream.io</a>',
   },
   {
