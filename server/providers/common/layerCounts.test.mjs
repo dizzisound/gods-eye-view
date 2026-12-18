@@ -601,10 +601,14 @@ test('AIS: fresh vessels count, aids to navigation and stale rows do not', (t) =
 });
 
 test('AIS: worldwide counts follow the subscription at receipt and require a configured key', async (t) => {
+  const savedProvider = process.env.AIS_PROVIDER;
+  process.env.AIS_PROVIDER = 'aisstream';
   const savedKey = process.env.AISSTREAM_API_KEY;
   process.env.AISSTREAM_API_KEY = 'fixture';
   const saved = process.env.AISSTREAM_BOUNDING_BOXES;
   t.after(() => {
+    if (savedProvider === undefined) delete process.env.AIS_PROVIDER;
+    else process.env.AIS_PROVIDER = savedProvider;
     if (savedKey === undefined) delete process.env.AISSTREAM_API_KEY;
     else process.env.AISSTREAM_API_KEY = savedKey;
     if (saved === undefined) delete process.env.AISSTREAM_BOUNDING_BOXES;
