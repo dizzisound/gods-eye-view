@@ -1107,3 +1107,56 @@ test('aisCountScope certifies only the world box, heard for the retention window
     'configured-region',
   );
 });
+
+test('ingestVesselRecord, mergeVesselStatic, and clearAisStore support provider-neutral ingestion', (t) => {
+  useClock(t);
+  store.clearAisStore();
+  assert.equal(store.aisStreamCacheStats().vessels, 0);
+
+  // Unavailable ITU-R M.1371 sentinel position is rejected.
+  assert.equal(
+    store.ingestVesselRecord({ mmsi: '257090090', lat: 91, lon: 181 }),
+    false,
+  );
+
+  assert.equal(
+    store.ingestVesselRecord(
+      {
+        mmsi: '257090090',
+        lat: 59.88,
+        lon: 10.74,
+        speed: 12.4,
+        course: 180,
+        heading: 182,
+        timestamp: new Date(now).toISOString(),
+      },
+      true,
+    ),
+    true,
+  );
+  assert.equal(rowFor('257090090').name, 'MMSI 257090090');
+  assert.equal(store.aisStreamVesselCount().count, 1);
+
+  assert.equal(
+    store.mergeVesselStatic('257090090', {
+      name: 'NORDIC STAR',
+      type: '70',
+      destination: 'OSLO',
+      imo: '9123456',
+      length: 120,
+      beam: 20,
+    }),
+    true,
+  );
+  const updated = rowFor('257090090');
+  assert.equal(updated.name, 'NORDIC STAR');
+  assert.equal(updated.type, '70');
+  assert.equal(updated.destination, 'OSLO');
+  assert.equal(updated.imo, '9123456');
+  assert.equal(updated.length, 120);
+  assert.equal(updated.beam, 20);
+
+  store.clearAisStore();
+  assert.equal(store.aisStreamCacheStats().vessels, 0);
+  assert.equal(store.aisStreamCacheStats().statics, 0);
+});

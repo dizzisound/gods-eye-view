@@ -137,20 +137,16 @@ export function ingestAisStreamEnvelope(envelope, worldwide = false) {
   const staticData = _aisStreamStatic.get(mmsi) || {};
   const aidReport = messageType === 'AidsToNavigationReport';
   const sarReport = messageType === 'StandardSearchAndRescueAircraftReport';
-  // Delete then set: a Map keeps insertion order, so the cap evicts the least
-  // recently updated vessel first.
-  _aisStreamVessels.delete(mmsi);
-  const row = {
+  const timestamp = metadata.time_utc ?? metadata.TimeUtc;
+  return storeVesselRow({
+    mmsi,
     lat,
     lon,
     name:
       (aidReport && aidNameFromAis(message)) ||
       vesselNameFromAis(metadata, message, staticData) ||
       `MMSI ${mmsi}`,
-    mmsi,
     imo: stringValue(message.ImoNumber ?? message.IMO ?? staticData.imo),
-    // An aid-to-navigation report's type is the kind of aid (0 to 31), not
-    // a ship type: it is carried as the aid's name ("Cardinal Mark N").
     type: aidReport
       ? aidToNavigationTypeName(message.Type)
       : vesselTypeFromAis(message, staticData),
@@ -162,21 +158,147 @@ export function ingestAisStreamEnvelope(envelope, worldwide = false) {
     ),
     course: normalizedCourseOverGround(message.Cog ?? message.COG),
     heading: normalizedHeading(message.TrueHeading ?? message.Heading),
-    last_position_UTC: normalizeAisTimestamp(
-      metadata.time_utc ?? metadata.TimeUtc,
+    timestamp,
+    virtual: aidReport && message.VirtualAtoN === true,
+    sarAircraft: sarReport,
+    ...(sarReport && aircraftAltitude(message)),
+    worldwide,
+  });
+}
+
+/**
+ * Store or update static metadata for an MMSI and merge into any live row.
+ * @param {string|number} rawMmsi
+ * @param {{name?: string, type?: string|number, destination?: string, imo?: string|number, length?: number|null, beam?: number|null}} fields
+ * @returns {boolean}
+ */
+export function mergeVesselStatic(rawMmsi, fields = {}) {
+  const mmsi = normalizeMmsi(stringValue(rawMmsi));
+  if (!mmsi) return false;
+  const previous = _aisStreamStatic.get(mmsi) || {};
+  const live = _aisStreamVessels.get(mmsi);
+  const liveName = live?.name === `MMSI ${mmsi}` ? '' : live?.name;
+  const staticData = {
+    name: stringValue(fields.name) || liveName || previous.name || '',
+    type:
+      staticCode(fields.type) ||
+      stringValue(fields.type) ||
+      staticCode(live?.type) ||
+      staticCode(previous.type) ||
+      '',
+    destination:
+      stringValue(fields.destination) ||
+      live?.destination ||
+      previous.destination ||
+      '',
+    imo:
+      staticCode(fields.imo) ||
+      stringValue(fields.imo) ||
+      staticCode(live?.imo) ||
+      staticCode(previous.imo) ||
+      '',
+    length:
+      numberValue(fields.length) ?? live?.length ?? previous.length ?? null,
+    beam: numberValue(fields.beam) ?? live?.beam ?? previous.beam ?? null,
+  };
+  _aisStreamStatic.set(mmsi, staticData);
+  mergeAisStaticIntoLiveVessel(mmsi, staticData);
+  return true;
+}
+
+/**
+ * Ingest a normalized vessel observation from any AIS provider.
+ * @param {Object} record
+ * @param {boolean} [worldwide]
+ * @returns {boolean}
+ */
+export function ingestVesselRecord(record, worldwide = false) {
+  if (!record || typeof record !== 'object') return false;
+  const mmsi = normalizeMmsi(stringValue(record.mmsi));
+  if (!mmsi) return false;
+  const known = _aisStreamVessels.get(mmsi);
+  if (known && known._updatedAt < aisExpiryCutoffMs()) dropAisVessel(mmsi);
+
+  const lat = numberValue(record.lat);
+  const lon = numberValue(record.lon);
+  if (!isAvailableAisPosition(lat, lon)) return false;
+
+  const staticData = _aisStreamStatic.get(mmsi) || {};
+  const sarAircraft = record.sarAircraft === true;
+  const altitude = numberValue(record.altitude);
+  const hasAltitude =
+    sarAircraft && altitude !== null && altitude >= 0 && altitude < 4095;
+
+  return storeVesselRow({
+    mmsi,
+    lat,
+    lon,
+    name: stringValue(record.name) || staticData.name || `MMSI ${mmsi}`,
+    imo: stringValue(record.imo ?? staticData.imo),
+    type: stringValue(record.type ?? staticData.type),
+    destination: stringValue(record.destination ?? staticData.destination),
+    length: numberValue(record.length) ?? staticData.length ?? null,
+    beam: numberValue(record.beam) ?? staticData.beam ?? null,
+    speed: (sarAircraft ? aircraftSpeedOverGround : normalizedSpeedOverGround)(
+      record.speed,
     ),
+    course: normalizedCourseOverGround(record.course),
+    heading: normalizedHeading(record.heading),
+    timestamp: record.timestamp ?? record.last_position_UTC,
+    virtual: record.virtual === true,
+    sarAircraft,
+    ...(hasAltitude && {
+      altitude,
+      altitude_source:
+        record.altitude_source === 'barometric' ? 'barometric' : 'gnss',
+    }),
+    worldwide,
+  });
+}
+
+function storeVesselRow({
+  mmsi,
+  lat,
+  lon,
+  name,
+  imo,
+  type,
+  destination,
+  length,
+  beam,
+  speed,
+  course,
+  heading,
+  timestamp,
+  virtual,
+  sarAircraft,
+  altitude,
+  altitude_source,
+  worldwide,
+}) {
+  // Delete then set: a Map keeps insertion order, so the cap evicts the least
+  // recently updated vessel first.
+  _aisStreamVessels.delete(mmsi);
+  const row = {
+    lat,
+    lon,
+    name,
+    mmsi,
+    imo,
+    type,
+    destination,
+    length,
+    beam,
+    speed,
+    course,
+    heading,
+    last_position_UTC: normalizeAisTimestamp(timestamp),
     // Use the AIS message's own report time, not server ingest wall-clock —
     // trail spacing and dead reckoning depend on true fix epochs.
-    last_position_epoch: aisEpochSeconds(metadata.time_utc ?? metadata.TimeUtc),
-    // A virtual aid is broadcast where nothing physical stands. Only such a
-    // row carries the field, so ship rows stay their size.
-    ...(aidReport && message.VirtualAtoN === true && { virtual: true }),
-    // A Message 9 SAR aircraft report keeps its aircraft identity even when
-    // altitude is reported unavailable (4095); only such a row carries it.
-    ...(sarReport && { sarAircraft: true }),
-    // A SAR aircraft's altitude (metres) and whether its barometer gave it
-    // rather than its GNSS receiver; only such a row carries them.
-    ...(sarReport && aircraftAltitude(message)),
+    last_position_epoch: aisEpochSeconds(timestamp),
+    ...(virtual === true && { virtual: true }),
+    ...(sarAircraft === true && { sarAircraft: true }),
+    ...(altitude !== undefined && { altitude, altitude_source }),
     _updatedAt: Date.now(),
     _worldwide: worldwide,
   };
@@ -184,17 +306,21 @@ export function ingestAisStreamEnvelope(envelope, worldwide = false) {
   _aisStreamVessels.set(mmsi, row);
   keepStationsCapped(mmsi, row);
 
-  appendAisTrackSample(
-    mmsi,
-    lat,
-    lon,
-    aisEpochSeconds(metadata.time_utc ?? metadata.TimeUtc),
-  );
+  appendAisTrackSample(mmsi, lat, lon, aisEpochSeconds(timestamp));
 
   // A full cache gives up the row heard longest ago, whatever it is.
   while (_aisStreamVessels.size > AISSTREAM_CACHE_MAX)
     evictAisVessel(_aisStreamVessels.keys().next().value);
   return true;
+}
+
+/** Clear all cached vessels, static metadata, tracks, and stations. */
+export function clearAisStore() {
+  _aisStreamVessels.clear();
+  _aisStreamStatic.clear();
+  _aisStreamTracks.clear();
+  _aisStreamTrackPending.clear();
+  _aisStreamStations.clear();
 }
 
 /**
