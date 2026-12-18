@@ -42,6 +42,18 @@ const DEFAULT_PRIMARY_RETRY_MS = 10 * 60 * 1000;
 export function resolveAisProviderConfig(env = process.env) {
   const raw = String(env.AIS_PROVIDER ?? '').trim();
   if (!raw || raw.toLowerCase() === 'auto') {
+    if (
+      String(env.AISSTREAM_URL ?? '').trim() &&
+      !String(env.OPENWATERS_WS_URL ?? '').trim() &&
+      !String(env.OPENWATERS_REST_URL ?? '').trim()
+    ) {
+      return {
+        mode: 'auto',
+        provider: 'aisstream',
+        candidates: ['aisstream'],
+        invalid: null,
+      };
+    }
     const candidates = ['openwaters', 'digitraffic'];
     if (String(env.AISSTREAM_API_KEY ?? '').trim()) {
       candidates.push('aisstream');

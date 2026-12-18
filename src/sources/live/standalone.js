@@ -394,6 +394,8 @@ export function createVesselSource({
         const reasons = {
           'missing-key': 'AISSTREAM_API_KEY not set',
           'auth-failed': 'API key rejected — check AISSTREAM_API_KEY',
+          'config-error':
+            payload?.error || 'AIS subscription configuration rejected',
           unsupported: 'live feed unsupported',
           error: 'feed down',
           closed: 'feed disconnected',

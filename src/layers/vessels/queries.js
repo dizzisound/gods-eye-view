@@ -591,8 +591,8 @@ export function createQueries({
 
     icon: '◭',
 
-    source: 'AISStream',
-    // Without an AISStream key the feed cannot start; the panel names the key.
+    source: 'OpenWaters',
+    // When explicit AIS_PROVIDER=aisstream is used without a key, the panel names it.
     requiresKeyId: 'aisstream',
 
     updateInterval: REFRESH_MS,

@@ -997,3 +997,56 @@ test('OpenSky 5xx retains dated last-good data, cancels error bodies and cools d
   }
   assert.equal(calls, 1);
 });
+
+test('AIS route serves OpenWaters keylessly via /api/vessels when AISSTREAM_API_KEY is unset', async (t) => {
+  const upstream = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(upstream, 'listening');
+  const sockets = [];
+  environment(t, {
+    AIS_PROVIDER: 'openwaters',
+    AISSTREAM_API_KEY: undefined,
+    AISSTREAM_URL: undefined,
+    OPENWATERS_WS_URL: `ws://127.0.0.1:${upstream.address().port}`,
+    OPENWATERS_REST_URL: 'http://127.0.0.1:1/unused',
+  });
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [10.74, 59.88] },
+          properties: { mmsi: 257090090, name: 'OSLO EXPLORER', sog: 9.5 },
+        },
+      ],
+    }),
+  );
+  upstream.on('connection', (socket) => {
+    sockets.push(socket);
+  });
+
+  const plugin = providers.aisLiveProxy();
+  t.after(async () => {
+    plugin.closeBundle();
+    for (const socket of sockets) socket.terminate();
+    await new Promise((resolve) => upstream.close(resolve));
+  });
+  const request = install(plugin, true);
+
+  let data;
+  await until(async () => {
+    const res = await request('/api/vessels', '?lat=59.5&lon=10.5&maxRows=10');
+    data = JSON.parse(res.body);
+    return (
+      res.statusCode === 200 &&
+      data.rows.some((row) => row.mmsi === '257090090')
+    );
+  });
+
+  assert.equal(data.source, 'OpenWaters');
+  assert.equal(data.provider, 'openwaters');
+  assert.equal(
+    data.rows.find((row) => row.mmsi === '257090090')?.name,
+    'OSLO EXPLORER',
+  );
+});

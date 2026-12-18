@@ -1,11 +1,18 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createAisStreamAdapter } from './ais-stream-adapter.js';
+import {
+  createAisProviderCoordinator,
+  resolveAisProviderConfig,
+} from './ais-provider.js';
+import { createDigitrafficProvider } from './digitraffic.js';
+import { createOpenWatersProvider } from './openwaters.js';
 import { parseSilenceTimeoutEnv } from './ais-watchdog.js';
 import { clampInt } from '../common/query.js';
 import {
   AISSTREAM_CACHE_MAX,
   AISSTREAM_STALE_MS,
+  clearAisStore,
   ingestAisStreamEnvelope,
   readAisTrack,
   aisStreamRows,
@@ -88,19 +95,49 @@ export function aisCountScope({ worldwide, truncated, listeningMs }) {
 }
 
 /**
- * Vite plugin: AISStream live vessel cache.
+ * Vite plugin: Live vessel cache (`/api/vessels`).
  *
- * AISStream does not support browser CORS and requires a private API key, so
- * the Vite server keeps one backend websocket open and exposes a same-origin
- * JSON snapshot to the Cesium layer.
+ * Serves vessels from the selected `AIS_PROVIDER` (`openwaters`, `digitraffic`,
+ * `aisstream`, or `auto` cascading OpenWaters -> Digitraffic -> AISStream).
  */
 export function aisLiveProxy() {
+  const aisstreamProvider = {
+    id: 'aisstream',
+    ensure: () => ensureAisStreamConnection(),
+    snapshot: () => ({
+      ...aisStreamStatusSnapshot(),
+      worldwide: _aisSubscriptionWorldwide,
+      subscribedAt: _aisSubscribedAt,
+    }),
+    dispose: () => disposeAisStream(),
+    readLayerCount: () =>
+      process.env.AISSTREAM_API_KEY ? aisStreamVesselCount() : null,
+  };
+
+  const coordinator = createAisProviderCoordinator({
+    providers: {
+      openwaters: createOpenWatersProvider(),
+      digitraffic: createDigitrafficProvider(),
+      aisstream: aisstreamProvider,
+    },
+    resolveConfig: () => resolveAisProviderConfig(process.env),
+    hasUsableRows: () => aisStreamRows(1).rows.length > 0,
+    onSwitch: () => clearAisStore(),
+  });
+
   function install(middlewares) {
     middlewares.use('/api/vessels', async (req, res) => {
       try {
-        res.setHeader('X-Feed-Source', 'AISStream');
-        ensureAisStreamConnection();
         const incoming = new URL(req.url || '', 'http://localhost');
+        const lat = Number(incoming.searchParams.get('lat'));
+        const lon = Number(incoming.searchParams.get('lon'));
+        coordinator.ensure({
+          lat: Number.isFinite(lat) ? lat : undefined,
+          lon: Number.isFinite(lon) ? lon : undefined,
+        });
+        const feed = coordinator.snapshot();
+        const sourceLabel = feed.source || 'OpenWaters';
+        res.setHeader('X-Feed-Source', sourceLabel);
 
         // Track sub-route MUST be handled before the rows snapshot — this
         // mount prefix-matches every subpath, so without this branch
@@ -126,7 +163,7 @@ export function aisLiveProxy() {
             JSON.stringify({
               mmsi,
               samples: readAisTrack(mmsi),
-              source: 'AISStream (accumulated since server start)',
+              source: `${sourceLabel} (accumulated since server start)`,
               retainedSec: Math.floor(AISSTREAM_STALE_MS / 1000),
             }),
           );
@@ -141,20 +178,24 @@ export function aisLiveProxy() {
         );
         const { rows, truncated } = aisStreamRows(maxRows);
 
-        const feed = aisStreamStatusSnapshot();
-
-        res.statusCode = process.env.AISSTREAM_API_KEY ? 200 : 503;
+        res.statusCode =
+          feed.status === 'missing-key' || feed.configured === false
+            ? 503
+            : 200;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
         res.end(
           JSON.stringify({
             rows,
-            source: 'AISStream',
+            source: sourceLabel,
+            provider: feed.provider,
             countScope: aisCountScope({
-              worldwide: _aisSubscriptionWorldwide,
+              worldwide: Boolean(feed.worldwide),
               truncated,
               listeningMs:
-                _aisSubscribedAt === null ? 0 : Date.now() - _aisSubscribedAt,
+                feed.subscribedAt === null || feed.subscribedAt === undefined
+                  ? 0
+                  : Date.now() - feed.subscribedAt,
             }),
             status: feed.status,
             error: feed.error,
@@ -184,29 +225,36 @@ export function aisLiveProxy() {
     });
   }
 
+  function disposeAll() {
+    if (_aisStreamTickTimer) {
+      clearInterval(_aisStreamTickTimer);
+      _aisStreamTickTimer = null;
+    }
+    coordinator.dispose();
+  }
+
   return {
     name: 'ais-live-proxy',
     api: {
       // Counts only what the store already holds, without opening or resubscribing the stream.
-      readLayerCount: () =>
-        process.env.AISSTREAM_API_KEY ? aisStreamVesselCount() : null,
+      readLayerCount: () => coordinator.readLayerCount(),
     },
     configureServer(server) {
       install(server.middlewares);
-      startAisStreamWatchdogTick();
+      startAisStreamWatchdogTick(coordinator);
       // Vite restarts the server in-process on a config change while this
       // module's state survives; without teardown each reload stacks another
       // interval and another socket.
-      server.httpServer?.on('close', disposeAisStream);
+      server.httpServer?.on('close', disposeAll);
     },
     configurePreviewServer(server) {
       install(server.middlewares);
-      startAisStreamWatchdogTick();
-      server.httpServer?.on('close', disposeAisStream);
+      startAisStreamWatchdogTick(coordinator);
+      server.httpServer?.on('close', disposeAll);
     },
     // Middleware-mode backstop: there is no httpServer to hang 'close' on.
     closeBundle() {
-      disposeAisStream();
+      disposeAll();
     },
   };
 }
@@ -375,13 +423,13 @@ function aisStreamStatusSnapshot() {
  * Start the background watchdog tick. Unref'd so it never holds the dev server
  * open, and idempotent so a Vite in-process restart cannot stack intervals.
  */
-function startAisStreamWatchdogTick() {
+function startAisStreamWatchdogTick(coordinator) {
   if (_aisStreamTickTimer) return;
   _aisStreamTickTimer = setInterval(() => {
     try {
-      ensureAisStreamConnection();
+      coordinator?.ensure?.();
     } catch (error) {
-      console.warn('[AISStream] watchdog tick failed', error?.message || '');
+      console.warn('[AIS] watchdog tick failed', error?.message || '');
     }
     // The store's expiry runs here, so a silent feed still frees its vessels.
     pruneAisStreamCache();
