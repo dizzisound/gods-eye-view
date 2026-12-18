@@ -5613,5 +5613,7 @@
     "many": "{back} pudieron hacerlo en las últimas {hoursBack} h",
     "other": "{back} pudieron hacerlo en las últimas {hoursBack} h"
   },
-  "Show {count} more": "Mostrar {count} más"
+  "Show {count} more": "Mostrar {count} más",
+  "AIS subscription rejected ({detail})": "Suscripción AIS rechazada ({detail})",
+  "AIS subscription configuration rejected": "Configuración de suscripción AIS rechazada"
 }

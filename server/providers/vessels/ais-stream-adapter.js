@@ -28,6 +28,10 @@ const AUTH_TEXT =
 const RATE_TEXT =
   /(rate[\s_-]*limit|too\s*many\s*(requests|connections)|quota\s*exceeded|429)/i;
 
+/** Upstream text that identifies a rejected bounding box or subscription config. */
+const CONFIG_TEXT =
+  /(bounding\s*box\s*(is\s*)?not\s*allowed|bbox\s*(is\s*)?not\s*allowed|bbox\s*exceeds|area\s*(cap|limit)|subscription\s*(object\s*)?(is\s*)?(malformed|invalid|rejected)|too\s*many\s*mmsi|invalid\s*bbox)/i;
+
 /**
  * Classify a transport or upstream failure.
  *
@@ -65,6 +69,12 @@ export function classifyAisFailure(input = {}) {
       retryAfterMs: fromHeader(),
     };
   }
+  if (status === 400) {
+    return {
+      kind: 'config-error',
+      message: text || 'AIS subscription configuration rejected (HTTP 400)',
+    };
+  }
   if (Number.isFinite(status) && status >= 400) {
     return {
       kind: 'transport',
@@ -74,6 +84,7 @@ export function classifyAisFailure(input = {}) {
   if (AUTH_TEXT.test(text)) return { kind: 'auth', message: text };
   if (RATE_TEXT.test(text))
     return { kind: 'rate-limit', message: text, retryAfterMs: fromHeader() };
+  if (CONFIG_TEXT.test(text)) return { kind: 'config-error', message: text };
   return { kind: 'transport', message: text || 'AISStream websocket error' };
 }
 

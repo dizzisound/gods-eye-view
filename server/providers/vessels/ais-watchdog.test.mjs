@@ -753,16 +753,39 @@ test('worst-case attempt rate is single digits per hour in every failure class',
   const transport = attemptsPerHour('transport');
   const auth = attemptsPerHour('auth');
   const rateLimit = attemptsPerHour('rate-limit');
+  const configError = attemptsPerHour('config-error');
 
   // The reverted design's fixed 5s loop would be 720/hour here.
   assert.ok(transport < 10, `transport: ${transport} attempts/hour`);
   assert.ok(auth <= 2, `auth: ${auth} attempts/hour`);
   assert.ok(rateLimit < 10, `rate-limit: ${rateLimit} attempts/hour`);
+  assert.equal(configError, 1, `config-error must not retry: ${configError}`);
 
   // Pin the exact figures so a budget change has to be deliberate.
   assert.equal(transport, 8);
   assert.equal(auth, 2);
   assert.equal(rateLimit, 5);
+});
+
+test('a config-error is terminal until configuration or key changes', () => {
+  const h = goLive(harness());
+  h.configure({ ...LIVE_ENV, configFingerprint: 'bbox-world' });
+  h.fail(1, { kind: 'config-error', message: 'bbox not allowed for this key' });
+
+  const snap = h.snapshot();
+  assert.equal(snap.status, 'config-error');
+  assert.equal(snap.error, 'bbox not allowed for this key');
+  assert.equal(snap.nextAttemptAt, null);
+
+  const before = h.types().length;
+  h.advance(3_600_000);
+  h.tick();
+  assert.equal(h.types().length, before, 'no retries while config is unchanged');
+
+  h.configure({ ...LIVE_ENV, configFingerprint: 'bbox-18x18' });
+  h.tick();
+  assert.equal(h.snapshot().status, 'connecting');
+  assert.equal(h.types().length, before + 1, 'config change clears config-error');
 });
 
 test('a silent-socket recycle loop also stays in single digits per hour', () => {

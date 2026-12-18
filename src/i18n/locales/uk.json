@@ -5789,5 +5789,7 @@
     "many": "за останні {hoursBack} год це могли {back}",
     "other": "за останні {hoursBack} год це могли {back}"
   },
-  "Show {count} more": "Показати ще {count}"
+  "Show {count} more": "Показати ще {count}",
+  "AIS subscription rejected ({detail})": "Підписку AIS відхилено ({detail})",
+  "AIS subscription configuration rejected": "Конфігурацію підписки AIS відхилено"
 }

@@ -5437,5 +5437,7 @@
     "one": "{back} konnte es in den letzten {hoursBack} h",
     "other": "{back} konnten es in den letzten {hoursBack} h"
   },
-  "Show {count} more": "{count} weitere anzeigen"
+  "Show {count} more": "{count} weitere anzeigen",
+  "AIS subscription rejected ({detail})": "AIS-Abonnement abgelehnt ({detail})",
+  "AIS subscription configuration rejected": "AIS-Abonnementkonfiguration abgelehnt"
 }

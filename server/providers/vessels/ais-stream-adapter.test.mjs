@@ -585,7 +585,8 @@ test('a genuine transport error still uses the fast first rung', async () => {
 
 // --- Pure classification helpers ------------------------------------------
 
-test('failure classification separates auth, rate limits and transport faults', () => {
+test('failure classification separates auth, rate limits, config errors and transport faults', () => {
+  assert.equal(classifyAisFailure({ httpStatus: 400 }).kind, 'config-error');
   assert.equal(classifyAisFailure({ httpStatus: 401 }).kind, 'auth');
   assert.equal(classifyAisFailure({ httpStatus: 403 }).kind, 'auth');
   assert.equal(classifyAisFailure({ httpStatus: 429 }).kind, 'rate-limit');
@@ -599,6 +600,9 @@ test('failure classification separates auth, rate limits and transport faults', 
   assert.equal(classifyAisFailure({ message: 'API key is required' }).kind, 'auth');
   assert.equal(classifyAisFailure({ message: 'rate limit exceeded' }).kind, 'rate-limit');
   assert.equal(classifyAisFailure({ message: 'too many connections' }).kind, 'rate-limit');
+  assert.equal(classifyAisFailure({ message: 'bbox not allowed for this key' }).kind, 'config-error');
+  assert.equal(classifyAisFailure({ message: 'Bounding Box Not Allowed For This Key' }).kind, 'config-error');
+  assert.equal(classifyAisFailure({ message: 'Subscription Object Is Malformed' }).kind, 'config-error');
   assert.equal(classifyAisFailure({ message: 'ECONNRESET' }).kind, 'transport');
   assert.equal(classifyAisFailure({}).kind, 'transport');
 });

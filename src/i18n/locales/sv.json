@@ -5437,5 +5437,7 @@
     "one": "{back} kunde de senaste {hoursBack} h",
     "other": "{back} kunde de senaste {hoursBack} h"
   },
-  "Show {count} more": "Visa {count} till"
+  "Show {count} more": "Visa {count} till",
+  "AIS subscription rejected ({detail})": "AIS-prenumeration avvisad ({detail})",
+  "AIS subscription configuration rejected": "AIS-prenumerationskonfiguration avvisad"
 }

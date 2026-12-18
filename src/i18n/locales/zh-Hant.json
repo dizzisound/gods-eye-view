@@ -5261,5 +5261,7 @@
   "{back} could in the last {hoursBack} h": {
     "other": "過去 {hoursBack} 小時內有 {back} 顆可覆蓋該地"
   },
-  "Show {count} more": "再顯示 {count} 個"
+  "Show {count} more": "再顯示 {count} 個",
+  "AIS subscription rejected ({detail})": "AIS 訂閱被拒絕 ({detail})",
+  "AIS subscription configuration rejected": "AIS 訂閱配置被拒絕"
 }

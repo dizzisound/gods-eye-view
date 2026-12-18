@@ -5261,5 +5261,7 @@
   "{back} could in the last {hoursBack} h": {
     "other": "過去{hoursBack}時間では{back}基"
   },
-  "Show {count} more": "さらに {count} 件を表示"
+  "Show {count} more": "さらに {count} 件を表示",
+  "AIS subscription rejected ({detail})": "AISサブスクリプションが拒否されました ({detail})",
+  "AIS subscription configuration rejected": "AISサブスクリプション設定が拒否されました"
 }

@@ -198,6 +198,13 @@ test('a rejected API key reads as actionable, not as a countdown', () => {
     deriveAisFeedError({ status: 'auth-failed', reconnectAttempt: 3 }, 4_000),
     'API key rejected — check AISSTREAM_API_KEY',
   );
+  assert.equal(
+    deriveAisFeedError(
+      { status: 'config-error', error: 'bbox not allowed for this key' },
+      0,
+    ),
+    'AIS subscription rejected (bbox not allowed for this key)',
+  );
 
   const runtime = makeFakeAisRuntime(1_000_000);
   _setAisRuntimeForTest(runtime.runtime);

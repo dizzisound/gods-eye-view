@@ -47,10 +47,15 @@ export const AIS_WATCHDOG_DEFAULTS = Object.freeze({
 });
 
 /** Failure classes. Only 'transport' is allowed to walk the fast ladder. */
-const AIS_FAILURE_KINDS = Object.freeze(['transport', 'auth', 'rate-limit']);
+const AIS_FAILURE_KINDS = Object.freeze([
+  'transport',
+  'auth',
+  'rate-limit',
+  'config-error',
+]);
 
 /** Statuses that must not flip back to a hopeful 'connecting' on a retry. */
-const QUIET_TERMINAL = new Set(['down', 'auth-failed']);
+const QUIET_TERMINAL = new Set(['down', 'auth-failed', 'config-error']);
 
 /**
  * Strictly interpret an AISSTREAM_SILENCE_TIMEOUT_MS-style override.
@@ -147,6 +152,8 @@ export function createAisWatchdog(options = {}) {
   let silenceWatchArmed = true;
   /** Identifies the credential in use, so a key change can clear auth-failed. */
   let keyFingerprint = null;
+  /** Identifies the subscription config, so a config change clears config-error. */
+  let configFingerprint = null;
 
   function release() {
     owned = null;
@@ -173,6 +180,14 @@ export function createAisWatchdog(options = {}) {
     const effective =
       status === 'auth-failed' && kind !== 'auth' ? 'auth' : kind;
     reconnectAttempt += 1;
+
+    if (effective === 'config-error') {
+      // A refused bounding box or subscription config cannot succeed by
+      // retrying the same request; stay terminal until config or key changes.
+      status = 'config-error';
+      nextAttemptMono = Infinity;
+      return;
+    }
 
     if (effective === 'auth') {
       // The key is being refused. Retrying cannot fix that, so this is
@@ -238,20 +253,24 @@ export function createAisWatchdog(options = {}) {
       return actions;
     }
 
-    // A changed credential is the one event that can plausibly fix an auth
-    // rejection, so it clears the terminal state immediately.
+    // A changed credential or config is the one event that can plausibly fix
+    // an auth or config rejection, so it clears the terminal state immediately.
     const nextFingerprint = env.keyFingerprint ?? null;
     const credentialChanged =
       keyFingerprint !== null && nextFingerprint !== keyFingerprint;
     keyFingerprint = nextFingerprint;
-    if (credentialChanged) {
-      // Any socket in flight belongs to the OLD key — it subscribed with that
-      // credential, so its eventual rejection says nothing about the new one.
-      // Terminating it here also releases the generation, which is what makes
-      // every later event from that socket an orphan: without this, an
-      // in-flight probe's rejection would arrive after the rotation and shove
-      // the *new* key straight back into auth-failed for another hour.
-      const actions = terminateOwned('key-rotated');
+    const nextConfigFingerprint = env.configFingerprint ?? null;
+    const configChanged =
+      configFingerprint !== null && nextConfigFingerprint !== configFingerprint;
+    configFingerprint = nextConfigFingerprint;
+    if (credentialChanged || configChanged) {
+      // Any socket in flight belongs to the OLD key/config — it subscribed
+      // with that credential/box, so its eventual rejection says nothing about
+      // the new one. Terminating it here also releases the generation, which is
+      // what makes every later event from that socket an orphan.
+      const actions = terminateOwned(
+        credentialChanged ? 'key-rotated' : 'config-changed',
+      );
       status = 'idle';
       error = null;
       reconnectAttempt = 0;
@@ -280,7 +299,12 @@ export function createAisWatchdog(options = {}) {
    * @returns {Array<Object>} actions
    */
   function tick() {
-    if (status === 'missing-key' || status === 'unsupported') return [];
+    if (
+      status === 'missing-key' ||
+      status === 'unsupported' ||
+      status === 'config-error'
+    )
+      return [];
     const monoNow = clock.mono();
 
     if (owned !== null) {
@@ -419,6 +443,7 @@ export function createAisWatchdog(options = {}) {
     lastMessageWall = 0;
     error = null;
     keyFingerprint = null;
+    configFingerprint = null;
     // `generation` is intentionally NOT reset: a recycled generation would let
     // a pre-disposal handler act on its successor's socket.
     return actions;
@@ -482,6 +507,7 @@ export function createAisWatchdog(options = {}) {
 function defaultFailureMessage(kind) {
   if (kind === 'auth') return 'AISStream rejected the API key';
   if (kind === 'rate-limit') return 'AISStream rate-limited this key';
+  if (kind === 'config-error') return 'AIS subscription configuration rejected';
   return 'AISStream websocket error';
 }
 

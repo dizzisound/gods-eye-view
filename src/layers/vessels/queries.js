@@ -385,6 +385,15 @@ export function createQueries({
    */
 
   function describeDegradedAisFeed(status, payload) {
+    if (status === 'config-error') {
+      const detail =
+        typeof payload?.error === 'string' && payload.error.trim()
+          ? payload.error.trim()
+          : '';
+      return detail
+        ? t('AIS subscription rejected ({detail})', { detail })
+        : t('AIS subscription configuration rejected');
+    }
     if (status === 'auth-failed') {
       // Actionable, not a countdown: retrying cannot fix a rejected credential,
       // so the chip asks the operator to do the one thing that can.
